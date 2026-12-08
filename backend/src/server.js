@@ -2,6 +2,7 @@ require('dotenv').config();
 const express = require('express');
 const cors = require('cors');
 const { connectDB } = require('./config/db');
+const { registerNotificationListeners } = require('./listeners/notificationListener');
 const requestLogger = require('./middleware/requestLogger');
 const { notFoundHandler, errorHandler } = require('./middleware/errorHandler');
 const authRoutes = require('./routes/authRoutes');
@@ -21,6 +22,8 @@ app.use('/api/v1/parcels', parcelRoutes);
 
 app.use(notFoundHandler);
 app.use(errorHandler);
+
+registerNotificationListeners();
 
 if (require.main === module) {
   connectDB()
