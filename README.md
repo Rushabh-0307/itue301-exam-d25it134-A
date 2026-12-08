@@ -1,5 +1,71 @@
-# itue301-exam-d25it134-A
-AWDF End Sem Practical
+# SwiftParcel – Courier Booking & Tracking System
+
+**Repository:** `itue301-exam-d25it134-A` (ITUE301 AWDF End-Sem Practical)
+
+A full-stack courier booking and parcel tracking application with role-based JWT authentication, MongoDB persistence, server-side pricing and status progression rules, `node-cache` hub caching, and asynchronous `EventEmitter` notifications.
+
+## Technology Stack
+
+- **Frontend:** React, Vite, React Router DOM, Context API (`AuthContext`), `useState` / `useEffect`
+- **Backend:** Node.js, Express.js, MongoDB, Mongoose, JWT (`jsonwebtoken`), `bcrypt`, `node-cache`, Node.js `EventEmitter`
+
+## Project Folder Structure
+
+```text
+itue301-exam-d25it134-A/
+├── backend/
+│   ├── src/
+│   │   ├── config/        # MongoDB connection, hub seeder, node-cache instance
+│   │   ├── events/        # Shared EventEmitter (parcelEvents.js)
+│   │   ├── listeners/     # Async SMS notification listener
+│   │   ├── middleware/    # requestLogger, authGuard, authorize, validateParcel, errorHandler
+│   │   ├── models/        # Customer, Hub, Parcel Mongoose schemas
+│   │   ├── routes/        # authRoutes, hubRoutes, parcelRoutes
+│   │   └── server.js      # Express app entry point
+│   └── package.json
+├── frontend/
+│   ├── src/
+│   │   ├── components/    # NavBar, ParcelCard, ProtectedRoute
+│   │   ├── context/       # AuthContext
+│   │   ├── pages/         # LoginPage, BookParcelPage, MyParcelsPage, AgentPanel
+│   │   ├── App.jsx
+│   │   └── main.jsx
+│   └── package.json
+├── .env.example
+├── .gitignore
+└── README.md
+```
+
+## Setup & Run Instructions
+
+### 1. MongoDB Setup
+- Ensure MongoDB is running locally on `mongodb://127.0.0.1:27017/swiftparcel` (or set a custom `MONGO_URI`).
+- On first startup, the backend automatically seeds 3 hubs (including 1 non-operational hub).
+
+### 2. Environment Configuration (`.env`)
+Copy `.env.example` into `backend/.env` and `frontend/.env` (both `.env` files are ignored by `.gitignore`):
+- `backend/.env`:
+  - `PORT=5000`
+  - `MONGO_URI=mongodb://127.0.0.1:27017/swiftparcel`
+  - `JWT_SECRET=<your_secret>`
+  - `JWT_EXPIRES_IN=1h`
+  - `CLIENT_URL=http://localhost:5173`
+- `frontend/.env`:
+  - `VITE_API_URL=http://localhost:5000`
+
+### 3. Backend Installation & Run
+```bash
+cd backend
+npm install
+npm run dev   # or npm start
+```
+
+### 4. Frontend Installation & Run
+```bash
+cd frontend
+npm install
+npm run dev
+```
 
 
 ## Task 2 – Lazy Loading Performance Evidence
@@ -88,3 +154,10 @@ POST /api/v1/parcels 201 - 5ms
 2. **In-process `EventEmitter` across 3 instances**: Events emitted on Instance A are only received by listeners inside Instance A. If that instance crashes during the 2-second SMS delay, the notification is lost with no persistence or retry, and other instances cannot share background worker load.
 3. **Suitable shared replacements**: Use **Redis** as a centralized, shared cache (with immediate cross-instance invalidation) and a **message broker / job queue** (such as **BullMQ with Redis**, **RabbitMQ**, or **Kafka**) for durable, retryable, cross-instance background processing.
 4. **How stateless service design solves these problems**: Keeping all runtime state (cache, sessions/JWT, job queues) out of individual Node.js process memory and in shared external services ensures any instance can handle any request interchangeably, enabling safe horizontal scaling behind a load balancer.
+
+## Required Screenshots / Evidence Checklist
+
+- [ ] Browser DevTools **Network** tab (with **Slow 3G** throttling) showing lazy-loaded `AgentPanel` chunk (`AgentPanel-*.js`) fetched on navigating to `/agent`.
+- [ ] Frontend UI screenshots: Login/Register, Book Parcel (live charge calculation + `trackingId`), My Parcels (status badges, `EXPRESS` badge, status filter, cancel).
+- [ ] Postman screenshots: `X-Cache: MISS` (3 runs) and `X-Cache: HIT` (3 runs) on `GET /api/v1/hubs`, plus cache invalidation after `PATCH /api/v1/hubs/:id`.
+- [ ] Backend terminal screenshot showing `POST /api/v1/parcels 201` logged before `[NOTIFY] done`.
