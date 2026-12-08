@@ -1,84 +1,128 @@
 const express = require('express');
-const { parcels } = require('../data/store');
+const mongoose = require('mongoose');
+const Hub = require('../models/Hub');
+const Parcel = require('../models/Parcel');
 const authGuard = require('../middleware/authGuard');
 const authorize = require('../middleware/authorize');
 const validateParcel = require('../middleware/validateParcel');
 
 const router = express.Router();
-const VALID_STATUSES = [
-  'booked',
-  'in-transit',
-  'out-for-delivery',
-  'delivered',
-  'cancelled',
-];
+
+const NEXT_STATUS = {
+  booked: 'in-transit',
+  'in-transit': 'out-for-delivery',
+  'out-for-delivery': 'delivered',
+};
 
 function calculateCharge(weightKg, serviceType) {
   const base = 50 + 20 * weightKg;
   return serviceType === 'express' ? Math.round(base * 1.5) : Math.round(base);
 }
 
-function findParcelByIdOrTracking(id) {
-  return parcels.find((p) => p.id === id || p.trackingId === id);
+function generateTrackingId() {
+  return `SP-${Date.now()}-${Math.floor(100 + Math.random() * 900)}`;
 }
 
-router.post('/', authGuard, validateParcel, (req, res) => {
-  const { originHub, destinationCity, weightKg, serviceType } = req.body;
-  const numericWeight = Number(weightKg);
+async function findParcelByIdentifier(id) {
+  if (mongoose.Types.ObjectId.isValid(id)) {
+    const byId = await Parcel.findById(id);
+    if (byId) return byId;
+  }
+  return Parcel.findOne({ trackingId: id });
+}
 
-  const parcel = {
-    id: `parcel-${parcels.length + 1}`,
-    trackingId: `SP-${1000 + parcels.length + 1}`,
-    customerId: req.user.id,
-    originHub: originHub ? originHub.trim() : 'Main Hub',
-    destinationCity: destinationCity.trim(),
-    weightKg: numericWeight,
-    serviceType,
-    status: 'booked',
-    charge: calculateCharge(numericWeight, serviceType),
-    createdAt: new Date().toISOString(),
-  };
+router.post('/', authGuard, validateParcel, async (req, res, next) => {
+  try {
+    const { originHubId, destinationCity, weightKg, serviceType } = req.body;
+    if (!originHubId) {
+      return res.status(400).json({ message: 'originHubId is required' });
+    }
 
-  parcels.push(parcel);
-  return res.status(201).json({ trackingId: parcel.trackingId, parcel });
+    const hub = await Hub.findById(originHubId);
+    if (!hub) {
+      return res.status(404).json({ message: 'Origin hub not found' });
+    }
+
+    if (!hub.isOperational) {
+      return res.status(400).json({ message: 'Origin hub is currently not operational' });
+    }
+
+    const numericWeight = Number(weightKg);
+    const charge = calculateCharge(numericWeight, serviceType);
+
+    const parcel = await Parcel.create({
+      trackingId: generateTrackingId(),
+      customerId: req.user.id,
+      originHubId: hub._id,
+      destinationCity: destinationCity.trim(),
+      weightKg: numericWeight,
+      serviceType,
+      charge,
+    });
+
+    return res.status(201).json({ trackingId: parcel.trackingId, parcel });
+  } catch (err) {
+    next(err);
+  }
 });
 
-router.get('/my', authGuard, (req, res) => {
-  const myParcels = parcels.filter((p) => p.customerId === req.user.id);
-  return res.status(200).json({ parcels: myParcels });
+router.get('/my', authGuard, async (req, res, next) => {
+  try {
+    const parcels = await Parcel.find({ customerId: req.user.id })
+      .sort({ createdAt: -1 })
+      .populate('originHubId', 'name city');
+
+    return res.status(200).json({ parcels });
+  } catch (err) {
+    next(err);
+  }
 });
 
-router.patch('/:id/cancel', authGuard, (req, res) => {
-  const parcel = findParcelByIdOrTracking(req.params.id);
-  if (!parcel) {
-    return res.status(404).json({ message: 'Parcel not found' });
-  }
+router.patch('/:id/cancel', authGuard, async (req, res, next) => {
+  try {
+    const parcel = await findParcelByIdentifier(req.params.id);
+    if (!parcel) {
+      return res.status(404).json({ message: 'Parcel not found' });
+    }
 
-  if (parcel.customerId !== req.user.id) {
-    return res.status(403).json({ message: 'Forbidden: not your parcel' });
-  }
+    if (parcel.customerId.toString() !== req.user.id) {
+      return res.status(403).json({ message: 'Forbidden: not your parcel' });
+    }
 
-  if (parcel.status !== 'booked') {
-    return res.status(409).json({ message: 'Only booked parcels can be cancelled' });
-  }
+    if (parcel.status !== 'booked') {
+      return res.status(400).json({ message: 'Only booked parcels can be cancelled' });
+    }
 
-  parcel.status = 'cancelled';
-  return res.status(200).json({ parcel });
+    parcel.status = 'cancelled';
+    await parcel.save();
+
+    return res.status(200).json({ parcel });
+  } catch (err) {
+    next(err);
+  }
 });
 
-router.patch('/:id/status', authGuard, authorize('agent'), (req, res) => {
-  const { status } = req.body;
-  if (!VALID_STATUSES.includes(status)) {
-    return res.status(400).json({ message: 'Invalid parcel status' });
-  }
+router.patch('/:id/status', authGuard, authorize('agent'), async (req, res, next) => {
+  try {
+    const { status } = req.body;
+    const parcel = await findParcelByIdentifier(req.params.id);
+    if (!parcel) {
+      return res.status(404).json({ message: 'Parcel not found' });
+    }
 
-  const parcel = findParcelByIdOrTracking(req.params.id);
-  if (!parcel) {
-    return res.status(404).json({ message: 'Parcel not found' });
-  }
+    if (NEXT_STATUS[parcel.status] !== status) {
+      return res.status(400).json({
+        message: `Invalid status transition from ${parcel.status} to ${status}`,
+      });
+    }
 
-  parcel.status = status;
-  return res.status(200).json({ parcel });
+    parcel.status = status;
+    await parcel.save();
+
+    return res.status(200).json({ parcel });
+  } catch (err) {
+    next(err);
+  }
 });
 
 module.exports = router;

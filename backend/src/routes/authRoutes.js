@@ -1,50 +1,46 @@
 const express = require('express');
 const bcrypt = require('bcrypt');
 const jwt = require('jsonwebtoken');
-const { users } = require('../data/store');
+const Customer = require('../models/Customer');
 
 const router = express.Router();
 
-function createToken(user) {
-  return jwt.sign({ id: user.id, role: user.role }, process.env.JWT_SECRET, {
-    expiresIn: '1h',
-  });
+function createToken(customer) {
+  return jwt.sign(
+    { id: customer._id.toString(), role: customer.role },
+    process.env.JWT_SECRET,
+    { expiresIn: '1h' }
+  );
 }
 
-function sanitizeUser(user) {
+function sanitizeCustomer(customer) {
   return {
-    id: user.id,
-    name: user.name,
-    email: user.email,
-    role: user.role,
+    id: customer._id,
+    name: customer.name,
+    email: customer.email,
+    phone: customer.phone,
+    role: customer.role,
   };
 }
 
 router.post('/register', async (req, res, next) => {
   try {
-    const { name, email, password } = req.body;
-    if (!email || !password) {
-      return res.status(400).json({ message: 'Email and password are required' });
-    }
-
-    const normalizedEmail = email.trim().toLowerCase();
-    if (users.some((u) => u.email === normalizedEmail)) {
-      return res.status(409).json({ message: 'Email already registered' });
+    const { name, email, password, phone } = req.body;
+    if (!password) {
+      return res.status(400).json({ message: 'Password is required' });
     }
 
     const passwordHash = await bcrypt.hash(password, 10);
-    const newUser = {
-      id: `user-${users.length + 1}`,
-      name: name ? name.trim() : normalizedEmail.split('@')[0],
-      email: normalizedEmail,
-      passwordHash,
+    const customer = await Customer.create({
+      name,
+      email,
+      password: passwordHash,
+      phone,
       role: 'customer',
-    };
+    });
 
-    users.push(newUser);
-    const token = createToken(newUser);
-
-    return res.status(201).json({ token, user: sanitizeUser(newUser) });
+    const token = createToken(customer);
+    return res.status(201).json({ token, user: sanitizeCustomer(customer) });
   } catch (err) {
     next(err);
   }
@@ -57,19 +53,18 @@ router.post('/login', async (req, res, next) => {
       return res.status(400).json({ message: 'Email and password are required' });
     }
 
-    const normalizedEmail = email.trim().toLowerCase();
-    const user = users.find((u) => u.email === normalizedEmail);
-    if (!user) {
+    const customer = await Customer.findOne({ email: email.trim().toLowerCase() }).select('+password');
+    if (!customer) {
       return res.status(401).json({ message: 'Invalid email or password' });
     }
 
-    const isMatch = await bcrypt.compare(password, user.passwordHash);
+    const isMatch = await bcrypt.compare(password, customer.password);
     if (!isMatch) {
       return res.status(401).json({ message: 'Invalid email or password' });
     }
 
-    const token = createToken(user);
-    return res.status(200).json({ token, user: sanitizeUser(user) });
+    const token = createToken(customer);
+    return res.status(200).json({ token, user: sanitizeCustomer(customer) });
   } catch (err) {
     next(err);
   }

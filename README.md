@@ -40,3 +40,20 @@ Measured using `npm run build` (`vite build` v8.4.2) in `frontend/`:
 ### Richardson Maturity Model
 
 **Level 2 (HTTP Verbs & Status Codes)**: The API models domain resources at distinct URIs (`/hubs`, `/parcels`, `/auth`) and uses semantic HTTP methods (`GET`, `POST`, `PATCH`) rather than a single RPC endpoint. It also returns standard HTTP status codes (`200`, `201`, `400`, `401`, `403`, `404`, `409`, `500`) to represent operation outcomes, without HATEOAS hypermedia links (Level 3).
+
+
+## Task 4 – MongoDB, Mongoose Schemas & Business Rules
+
+### Schemas & Indexes
+- **Customer**: `name`, `email` (unique, lowercase), `password` (`select: false`), `phone`, `role` (`customer` | `agent` | `admin`, default `customer`), `timestamps: true`.
+- **Hub**: `name`, `city`, `pincode` (6-digit regex), `isOperational` (default `true`), `timestamps: true`. Seeded with 3 hubs (1 non-operational).
+- **Parcel**: `trackingId` (unique), `customerId` (`Customer` ref), `originHubId` (`Hub` ref), `destinationCity`, `weightKg` (0.1–30), `serviceType` (`standard` | `express`), `charge` (min 0), `status`, `timestamps: true`, and compound index `{ customerId: 1, createdAt: -1 }`.
+
+### Database Error Conversion Example
+
+The global `errorHandler` in `backend/src/middleware/errorHandler.js` converts raw Mongoose/MongoDB errors into clean HTTP responses:
+
+- **Duplicate Key (`11000` → `409 Conflict`)**: Registering with an already-used email triggers MongoDB error code `11000` (`E11000 duplicate key error collection: ...`). Instead of exposing the raw database error, the handler returns:
+  - Status: `409`
+  - Body: `{ "message": "Duplicate value for email" }`
+- **ValidationError → `400 Bad Request`** and **CastError → `400 Bad Request`** (e.g., invalid `ObjectId` for `originHubId` returns `{ "message": "Invalid _id format" }`).

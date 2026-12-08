@@ -1,26 +1,41 @@
 const express = require('express');
-const { hubs } = require('../data/store');
+const Hub = require('../models/Hub');
 const authGuard = require('../middleware/authGuard');
 const authorize = require('../middleware/authorize');
 
 const router = express.Router();
 
-router.get('/', (req, res) => {
-  res.status(200).json({ hubs });
+router.get('/', async (req, res, next) => {
+  try {
+    const hubs = await Hub.find().sort({ name: 1 });
+    return res.status(200).json({ hubs });
+  } catch (err) {
+    next(err);
+  }
 });
 
-router.patch('/:id', authGuard, authorize('agent'), (req, res) => {
-  const hub = hubs.find((h) => h.id === req.params.id);
-  if (!hub) {
-    return res.status(404).json({ message: 'Hub not found' });
+router.patch('/:id', authGuard, authorize('agent'), async (req, res, next) => {
+  try {
+    const updates = {};
+    const { name, city, pincode, isOperational } = req.body;
+    if (name !== undefined) updates.name = name;
+    if (city !== undefined) updates.city = city;
+    if (pincode !== undefined) updates.pincode = pincode;
+    if (isOperational !== undefined) updates.isOperational = Boolean(isOperational);
+
+    const hub = await Hub.findByIdAndUpdate(req.params.id, updates, {
+      new: true,
+      runValidators: true,
+    });
+
+    if (!hub) {
+      return res.status(404).json({ message: 'Hub not found' });
+    }
+
+    return res.status(200).json({ hub });
+  } catch (err) {
+    next(err);
   }
-
-  const { city, code, active } = req.body;
-  if (city !== undefined) hub.city = city;
-  if (code !== undefined) hub.code = code;
-  if (active !== undefined) hub.active = Boolean(active);
-
-  return res.status(200).json({ hub });
 });
 
 module.exports = router;
